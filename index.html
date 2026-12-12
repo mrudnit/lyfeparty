@@ -13,6 +13,8 @@
     // загрузка только при первом заходе за сессию и не при «уменьшить движение»
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !sessionStorage.getItem('lp-intro'))
       document.documentElement.classList.add('js-intro');
+    // страховка: если скрипты сайта не загрузились (обрыв сети, старая версия в кэше), заставка не держит экран
+    setTimeout(function () { document.documentElement.classList.remove('js-intro'); }, 3000);
   </script>
   <script type="module" crossorigin src="./assets/main-vQrH2B59.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/knock-ZKgK_Pya.js">
