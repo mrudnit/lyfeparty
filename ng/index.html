@@ -299,13 +299,14 @@ function push(l,id){
 function send(id){LINK.forEach(l=>push(l,id));say()}
 function say(){
  const on=LINK.filter(l=>l.ready&&l.on()),wait=Object.keys(S).filter(id=>S[id].t&&!LINK.some(l=>(l.seen[id]||0)>=S[id].t)).length;
- $('net').textContent=!ROOM?'Ссылка неполная: отметки видишь только ты':on.length?(wait?'Отправляю отметки…':'Общий список на связи'):wait?`Нет связи. Отправлю позже: ${wait}`:'Подключаюсь к общему списку…';
+ $('net').textContent=!ROOM?'Ссылка неполная: отметки видишь только ты':on.length?(wait?'Отправляю отметки…'+(why2?' ('+why2+')':''):'Общий список на связи'):wait?`Нет связи. Отправлю позже: ${wait}`:'Подключаюсь к общему списку…';
 }
 function take(l,id,raw){
  const v=clean(id,raw);if(!v)return;
  l.seen[id]=Math.max(l.seen[id]||0,v.t);
  if(!S[id]||!(S[id].t>=v.t)){S[id]=v;soon();LINK.forEach(o=>{if(o!==l&&!o.put&&(o.seen[id]||0)<v.t)push(o,id)})}else say();
 }
+let why2='';
 let rt;const soon=()=>{clearTimeout(rt);rt=setTimeout(()=>{keep();render();say()},60)};
 if(ROOM&&window.mqtt)for(const u of HOSTS){
  const l={seen:{},ready:false,on:()=>l.c.connected,wake:()=>{if(!l.c.connected)l.c.reconnect()}};LINK.push(l);
@@ -322,13 +323,13 @@ if(ROOM){
   const ids=[],o={};
   for(const id of Q){o[id]=S[id];if(ids.length&&(size(JSON.stringify(o))>3300||encodeURIComponent(JSON.stringify(o)).length>5000)){delete o[id];break}ids.push(id)}
   if(!ids.length){qt=0;return}
-  const body=JSON.stringify(o),viaGet=()=>fetch(U+'/publish?message='+encodeURIComponent(body),{cache:'no-store'});
-  try{let a=null;
-   if(!get)try{a=await fetch(U,{method:'POST',body})}catch{}
-   if(!a||!a.ok&&a.status!==429){a=await viaGet();if(a.ok)get=true}
-   if(!a.ok)throw 0;
-   for(const id of ids){l.seen[id]=Math.max(l.seen[id]||0,o[id].t);if(S[id].t===o[id].t)Q.delete(id)}wait=0}
-  catch{wait=Math.min(60,(wait||2)*2)}
+  const body=JSON.stringify(o),link=U+'/publish?message='+encodeURIComponent(body),lim=()=>window.AbortSignal?.timeout?{signal:AbortSignal.timeout(5000)}:{};
+  let a=null;why2='';
+  if(!get)try{a=await fetch(U,{method:'POST',body,...lim()});if(!a.ok)why2='p'+a.status}catch(e){why2='p-'+e.name}
+  if(!a||!a.ok&&a.status!==429)try{a=await fetch(link,lim());if(a.ok)get=true;else why2+=' g'+a.status}catch(e){a=null;why2+=' g-'+e.name}
+  if(!a){new Image().src=link;await new Promise(r=>setTimeout(r,2500))}
+  for(const id of ids){if(a?.ok)l.seen[id]=Math.max(l.seen[id]||0,o[id].t);if((l.seen[id]||0)>=S[id].t)Q.delete(id)}
+  if(ids.some(id=>(l.seen[id]||0)>=o[id].t)){wait=0;why2=''}else wait=Math.min(60,(wait||2)*2);
   say();qt=Q.size?setTimeout(out,wait?wait*1000:350):0;
  }
  function open(){
