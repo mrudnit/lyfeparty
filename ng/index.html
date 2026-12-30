@@ -316,13 +316,17 @@ if(ROOM&&window.mqtt)for(const u of HOSTS){
 }
 if(ROOM){
  const U=(window.TEST_NTFY||'https://ntfy.sh')+'/ny-list-'+ROOM,Q=new Set(),size=s=>new TextEncoder().encode(s).length;
- let es=null,qt,wait=0;
+ let es=null,qt,wait=0,get=false;
  const l={seen:{},ready:false,on:()=>!!es&&es.readyState===1,wake(){if(!es||es.readyState===2)open()},put(id){Q.add(id);if(!qt)qt=setTimeout(out,350)}};LINK.push(l);
  async function out(){
   const ids=[],o={};
-  for(const id of Q){o[id]=S[id];if(ids.length&&size(JSON.stringify(o))>3300){delete o[id];break}ids.push(id)}
+  for(const id of Q){o[id]=S[id];if(ids.length&&(size(JSON.stringify(o))>3300||encodeURIComponent(JSON.stringify(o)).length>5000)){delete o[id];break}ids.push(id)}
   if(!ids.length){qt=0;return}
-  try{const a=await fetch(U,{method:'POST',body:JSON.stringify(o)});if(!a.ok)throw 0;
+  const body=JSON.stringify(o),viaGet=()=>fetch(U+'/publish?message='+encodeURIComponent(body),{cache:'no-store'});
+  try{let a=null;
+   if(!get)try{a=await fetch(U,{method:'POST',body})}catch{}
+   if(!a||!a.ok&&a.status!==429){a=await viaGet();if(a.ok)get=true}
+   if(!a.ok)throw 0;
    for(const id of ids){l.seen[id]=Math.max(l.seen[id]||0,o[id].t);if(S[id].t===o[id].t)Q.delete(id)}wait=0}
   catch{wait=Math.min(60,(wait||2)*2)}
   say();qt=Q.size?setTimeout(out,wait?wait*1000:350):0;
