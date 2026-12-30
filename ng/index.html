@@ -279,7 +279,7 @@ function put(id,v,msg){
  S[id]={...(v||{...(p||{}),got:0,skip:false,del:true}),t:Math.max(Date.now(),(p?.t||0)+1)};
  keep();render();if(msg)toast(msg,true);send(id)}
 
-// Общий список: каждая отметка лежит на двух открытых серверах, побеждает более свежая.
+// Общий список: отметки идут по трём открытым каналам сразу, побеждает более свежая.
 const HOSTS=window.TEST_HOSTS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'],TOP='ny-list/'+ROOM+'/',LINK=[],KNOWN=new Set(ITEMS.map(i=>i.id));
 const lim=(n,a,b,d)=>Number.isFinite(+n)?Math.min(b,Math.max(a,+n)):d;
 function clean(id,v){
@@ -292,28 +292,52 @@ function clean(id,v){
 }
 const behind=l=>Object.keys(S).filter(id=>S[id].t&&!((l.seen[id]||0)>=S[id].t));
 function push(l,id){
- if(!l.c.connected||!l.ready)return;
+ if(!l.ready||!l.on())return;
+ if(l.put){l.put(id);return}
  const v=S[id],t=v.t;l.c.publish(TOP+id,JSON.stringify(v),{qos:1,retain:true},e=>{if(!e){l.seen[id]=Math.max(l.seen[id]||0,t);say()}});
 }
 function send(id){LINK.forEach(l=>push(l,id));say()}
 function say(){
- const on=LINK.filter(l=>l.ready&&l.c.connected),wait=Object.keys(S).filter(id=>S[id].t&&!LINK.some(l=>(l.seen[id]||0)>=S[id].t)).length;
- $('net').textContent=!ROOM?'Ссылка неполная: отметки видишь только ты':!window.mqtt?'Общий список не загрузился, обнови страницу':on.length?(wait?'Отправляю отметки…':'Общий список на связи'):wait?`Нет связи. Отправлю позже: ${wait}`:'Подключаюсь к общему списку…';
+ const on=LINK.filter(l=>l.ready&&l.on()),wait=Object.keys(S).filter(id=>S[id].t&&!LINK.some(l=>(l.seen[id]||0)>=S[id].t)).length;
+ $('net').textContent=!ROOM?'Ссылка неполная: отметки видишь только ты':on.length?(wait?'Отправляю отметки…':'Общий список на связи'):wait?`Нет связи. Отправлю позже: ${wait}`:'Подключаюсь к общему списку…';
+}
+function take(l,id,raw){
+ const v=clean(id,raw);if(!v)return;
+ l.seen[id]=Math.max(l.seen[id]||0,v.t);
+ if(!S[id]||!(S[id].t>=v.t)){S[id]=v;soon();LINK.forEach(o=>{if(o!==l&&!o.put&&(o.seen[id]||0)<v.t)push(o,id)})}else say();
 }
 let rt;const soon=()=>{clearTimeout(rt);rt=setTimeout(()=>{keep();render();say()},60)};
 if(ROOM&&window.mqtt)for(const u of HOSTS){
- const l={seen:{},ready:false};LINK.push(l);
+ const l={seen:{},ready:false,on:()=>l.c.connected,wake:()=>{if(!l.c.connected)l.c.reconnect()}};LINK.push(l);
  l.c=mqtt.connect(u,{clientId:'ny'+Math.random().toString(36).slice(2,12),clean:true,keepalive:25,reconnectPeriod:2500,connectTimeout:9000});
  l.c.on('connect',()=>{l.ready=false;l.seen={};l.c.subscribe(TOP+'+',{qos:1},e=>{if(!e)setTimeout(()=>{l.ready=true;behind(l).forEach(id=>push(l,id));say()},1500)})});
- l.c.on('message',(top,buf)=>{
-  const id=top.slice(TOP.length);let v;try{v=clean(id,JSON.parse(buf.toString()))}catch{}
-  if(!v)return;l.seen[id]=Math.max(l.seen[id]||0,v.t);
-  if(!S[id]||!(S[id].t>=v.t)){S[id]=v;soon();LINK.forEach(o=>{if(o!==l&&(o.seen[id]||0)<v.t)push(o,id)})}
- });
+ l.c.on('message',(top,buf)=>{try{take(l,top.slice(TOP.length),JSON.parse(buf.toString()))}catch{}});
  l.c.on('close',()=>{l.ready=false;say()});l.c.on('error',()=>{});
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)LINK.forEach(l=>{if(!l.c.connected)l.c.reconnect()})});
-addEventListener('online',()=>LINK.forEach(l=>{if(!l.c.connected)l.c.reconnect()}));
+if(ROOM){
+ const U=(window.TEST_NTFY||'https://ntfy.sh')+'/ny-list-'+ROOM,Q=new Set(),size=s=>new TextEncoder().encode(s).length;
+ let es=null,qt,wait=0;
+ const l={seen:{},ready:false,on:()=>!!es&&es.readyState===1,wake(){if(!es||es.readyState===2)open()},put(id){Q.add(id);if(!qt)qt=setTimeout(out,350)}};LINK.push(l);
+ async function out(){
+  const ids=[],o={};
+  for(const id of Q){o[id]=S[id];if(ids.length&&size(JSON.stringify(o))>3300){delete o[id];break}ids.push(id)}
+  if(!ids.length){qt=0;return}
+  try{const a=await fetch(U,{method:'POST',body:JSON.stringify(o)});if(!a.ok)throw 0;
+   for(const id of ids){l.seen[id]=Math.max(l.seen[id]||0,o[id].t);if(S[id].t===o[id].t)Q.delete(id)}wait=0}
+  catch{wait=Math.min(60,(wait||2)*2)}
+  say();qt=Q.size?setTimeout(out,wait?wait*1000:350):0;
+ }
+ function open(){
+  es?.close();l.ready=false;const e=es=new EventSource(U+'/sse?since=all');
+  e.onopen=()=>{setTimeout(()=>{if(es!==e)return;l.ready=true;behind(l).forEach(id=>l.put(id));say()},1500)};
+  e.onmessage=m=>{try{const o=JSON.parse(JSON.parse(m.data).message);for(const id in o)take(l,id,o[id])}catch{}};
+  e.onerror=()=>{say();if(e.readyState===2)setTimeout(()=>{if(es===e)open()},6000)};
+ }
+ open();
+}
+const wakeAll=()=>LINK.forEach(l=>l.wake());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wakeAll()});
+addEventListener('online',wakeAll);
 
 document.addEventListener('click',e=>{
  const t=e.target.closest('[data-tab]');
